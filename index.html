@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulasi Turunan: Parallax, Gyro & Math Fix</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.js"></script>
+  <style>
+    :root {
+      --ink: #163042;
+      --muted: #5d7080;
+      --shadow: 0 16px 36px rgba(18, 39, 56, .16);
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background: linear-gradient(180deg, #78beef 0%, #bfe4fb 28%, #eef8ff 100%);
+      overflow: hidden;
+      /* Cegah scrolling di mobile */
+      touch-action: none;
+      /* Cegah pull-to-refresh / scroll gesture */
+      font-family: Arial, Helvetica, sans-serif;
+      color: var(--ink);
+    }
+
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      /* Center secara vertikal untuk mobile */
+      padding: 0;
+      box-sizing: border-box;
+      height: 100vh;
+    }
+
+    canvas {
+      display: block;
+      border-radius: 20px;
+      box-shadow: var(--shadow);
+      border: 1px solid rgba(255, 255, 255, .35);
+      /* Skalakan kanvas otomatis agar muat di layar HP */
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+
+    .hint {
+      position: fixed;
+      left: 18px;
+      bottom: 16px;
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, .82);
+      border: 1px solid rgba(255, 255, 255, .7);
+      border-radius: 999px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .08);
+      color: var(--muted);
+      font-size: 12px;
+      user-select: none;
+      pointer-events: none;
+      backdrop-filter: blur(10px);
+      z-index: 10;
+    }
+
+    /* Tombol Gyroscope */
+    #btnSensor {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 100;
+      padding: 12px 20px;
+      border-radius: 8px;
+      border: none;
+      background: #23435c;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Tombol Wajib untuk izin sensor (iOS / Browser Modern) -->
+  <button id="btnSensor">Aktifkan Sensor HP (Gyro)</button>
+
+  <div class="hint">HP: Miringkan Kiri/Kanan | PC: ← rem · → gas</div>
+  <script>
+    // --- LOGIKA PERMISSION SENSOR ---
+    document.getElementById('btnSensor').addEventListener('click', function () {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        DeviceOrientationEvent.requestPermission()
+          .then(permissionState => {
+            if (permissionState === 'granted') {
+              this.style.display = 'none';
+            } else {
+              alert('Izin sensor ditolak.');
+            }
+          })
+          .catch(console.error);
+      } else {
+        // Untuk Android atau browser yang tidak butuh request eksplisit
+        this.style.display = 'none';
+      }
+    });
+
+    const CANVAS_W = 1100;
+    const CANVAS_H = 820;
+
+    const ROAD_Y = 318;
+    const ROAD_H = 150;
+    const CAR_Y = ROAD_Y + 60;
+
+    const GRAPH_Y = 560;
+    const GRAPH_H = 210;
+    const GRAPH_W = 336;
+
+    function wrap(val, max) {
+      return ((val % max) + max) % max;
+    }
+
+    class Car {
+      constructor(x, y) {
+        this.s = 0; // PERPINDAHAN MUTLAK (Integral V)
+        this.screenX = 250;
+        this.totalDistance = 0; // ODOMETER (Hanya untuk UI)
+        this.v = 0;
+        this.a = 0;
+        this.y = y;
+        this.maxV = 550;
+        this.friction = 4;
+        this.w = 94;
+        this.h = 34;
+        this.wheelRadius = 13.5;
+        this.wheelAngle = 0;
+      }
+
+      applyForce(force) {
+        this.a = force;
+      }
+
+      update(dt) {
+        if (this.a === 0 && this.v !== 0) {
+          const drag = -Math.sign(this.v) * this.friction * Math.abs(this.v);
+          this.v += drag * dt;
+          if (Math.abs(this.v) < 5) this.v = 0;
+        }
+
+        // Kalkulasi Integrasi (Fisika & Kalkulus)
+        this.v += this.a * dt;
+        this.v = constrain(this.v, -this.maxV, this.maxV);
+
+        // PERBAIKAN MATEMATIKA: s adalah integral kecepatan (bisa mundur/turun)
+        this.s += this.v * dt;
+
+        // Odometer pakai nilai mutlak
+        this.totalDistance += Math.abs(this.v * dt);
+        this.wheelAngle += (this.v * dt) / this.wheelRadius;
+      }
+
+      draw() {
+        push();
+        translate(this.screenX, this.y);
+        noStroke();
+
+        // shadow
+        fill(0, 0, 0, 28);
+        ellipse(this.w * 0.5 + 8, 44, 92, 12);
+
+        // roda belakang
+        push();
+        translate(24, 36);
+        rotate(this.wheelAngle);
+        fill(27, 30, 35);
+        circle(0, 0, 27);
+        fill(180, 190, 200);
+        rectMode(CENTER);
+        rect(0, 0, 4, 18);
+        rect(0, 0, 18, 4);
+        rectMode(CORNER);
+        circle(0, 0, 6);
+        pop();
+
+        // roda depan
+        push();
+        translate(70, 36);
+        rotate(this.wheelAngle);
+        fill(27, 30, 35);
+        circle(0, 0, 27);
+        fill(180, 190, 200);
+        rectMode(CENTER);
+        rect(0, 0, 4, 18);
+        rect(0, 0, 18, 4);
+        rectMode(CORNER);
+        circle(0, 0, 6);
+        pop();
+
+        // body
+        fill(230, 71, 58);
+        rect(0, 4, 94, 28, 10);
+        fill(199, 50, 40);
+        rect(8, 8, 76, 8, 6);
+
+        // cabin
+        fill(61, 79, 98);
+        beginShape();
+        vertex(24, 4);
+        vertex(39, -13);
+        vertex(68, -13);
+        vertex(84, 4);
+        endShape(CLOSE);
+
+        fill(192, 229, 245);
+        beginShape();
+        vertex(30, 2);
+        vertex(42, -10);
+        vertex(65, -10);
+        vertex(76, 2);
+        endShape(CLOSE);
+
+        // highlights & lights
+        fill(255, 255, 255, 80);
+        rect(12, 10, 66, 4, 3);
+        fill(255, 223, 102);
+        rect(90, 14, 4, 8, 2);
+        fill(255, 120, 98);
+        rect(-2, 14, 4, 8, 2);
+
+        pop();
+      }
+    }
+
+    let myCar;
+    let historyS = [], historyV = [], historyA = [];
+    let cameraX = 0;
+    const MAX_DATA = 400;
+
+    function setup() {
+      createCanvas(CANVAS_W, CANVAS_H);
+      textFont('Arial');
+      myCar = new Car(60, CAR_Y);
+    }
+
+    function drawBackground(camX) {
+      noStroke();
+      for (let y = 0; y < height; y += 3) {
+        const inter = map(y, 0, height, 0, 1);
+        fill(lerpColor(color(123, 191, 244), color(238, 248, 255), inter));
+        rect(0, y, 3);
+      }
+
+      fill(255, 255, 255, 35);
+      circle(930, 110, 180);
+
+      drawCloud(wrap(182 - camX * 0.03, width + 300) - 150, 106, 1.1);
+      drawCloud(wrap(875 - camX * 0.03, width + 300) - 150, 101, 1.0);
+      drawCloud(wrap(548 - camX * 0.03, width + 300) - 150, 86, 0.78);
+
+      fill(103, 160, 105, 220);
+      rect(0, 236, width, 92);
+      fill(90, 145, 94, 220);
+      let mtnOffset = wrap(-camX * 0.1, 128);
+      for (let x = mtnOffset - 128; x < width + 128; x += 128) {
+        triangle(x + 18, 328, x + 62, 226, x + 108, 328);
+      }
+    }
+
+    function drawCloud(x, y, s) {
+      push();
+      translate(x, y);
+      scale(s);
+      noStroke();
+      fill(255, 255, 255, 182);
+      ellipse(0, 18, 72, 28);
+      ellipse(28, 8, 86, 34);
+      ellipse(62, 18, 72, 28);
+      ellipse(32, 24, 110, 36);
+      pop();
+    }
+
+    function drawGroundAndRoad(camX) {
+      noStroke();
+      fill(110, 164, 108);
+      rect(0, ROAD_Y + ROAD_H, width, height - (ROAD_Y + ROAD_H));
+
+      fill(90, 138, 92);
+      let grassOffset = wrap(-camX, 86);
+      let grassIndex = 0;
+      for (let x = grassOffset - 86; x < width + 86; x += 86) {
+        ellipse(x + 18, ROAD_Y + ROAD_H + 26 + (grassIndex % 3) * 2, 54, 14);
+        grassIndex++;
+      }
+
+      fill(49, 54, 61);
+      rect(0, ROAD_Y, width, ROAD_H);
+      fill(61, 67, 75);
+      rect(0, ROAD_Y + 15, width, 7);
+      rect(0, ROAD_Y + ROAD_H - 22, width, 7);
+
+      stroke(255, 229, 108);
+      strokeWeight(6);
+      drawingContext.setLineDash([26, 18]);
+      drawingContext.lineDashOffset = camX;
+      line(0, ROAD_Y + ROAD_H / 2, width, ROAD_Y + ROAD_H / 2);
+      drawingContext.setLineDash([]);
+      drawingContext.lineDashOffset = 0;
+
+      stroke(255, 255, 255, 90);
+      strokeWeight(2);
+      line(0, ROAD_Y + 1, width, ROAD_Y + 1);
+      line(0, ROAD_Y + ROAD_H - 1, width, ROAD_Y + ROAD_H - 1);
+
+      stroke(120, 196, 255, 120);
+      strokeWeight(3);
+      line(0, ROAD_Y, width, ROAD_Y);
+    }
+
+    function drawTrees(camX) {
+      let treeSpacing = 400;
+      let offset = wrap(-camX * 0.6, treeSpacing);
+
+      for (let x = offset - treeSpacing; x < width + treeSpacing; x += treeSpacing) {
+        drawTree(x + 82, 252, 1.0);
+        drawTree(x + 194, 246, 1.12);
+      }
+    }
+
+    function drawTree(x, y, s) {
+      push();
+      translate(x, y);
+      scale(s);
+      noStroke();
+      fill(108, 80, 44);
+      rect(18, 50, 16, 44, 6);
+      fill(67, 135, 71);
+      ellipse(26, 40, 60, 44);
+      ellipse(8, 58, 46, 36);
+      ellipse(44, 58, 46, 36);
+      ellipse(26, 18, 42, 32);
+      pop();
+    }
+
+    function drawCard(x, y, w, h, title, subtitle) {
+      noStroke();
+      fill(255, 255, 255, 214);
+      rect(x, y, w, h, 18);
+
+      if (title !== "") {
+        fill(24, 46, 64);
+        textAlign(LEFT, TOP);
+        textSize(24);
+        textStyle(BOLD);
+        text(title, x + 20, y + 16);
+
+        textSize(14);
+        textStyle(NORMAL);
+        fill(85, 104, 121);
+        text(subtitle, x + 20, y + 48, w - 40, h - 64);
+      }
+    }
+
+    function drawHUD() {
+      const CARD_H = 120;
+      const cy = 24 + 48;
+
+      drawCard(26, 24, 336, CARD_H, "Simulasi Parallax", "Tekan KANAN/Miring Kanan (Gas).\nTekan KIRI/Miring Kiri (Rem).");
+
+      drawCard(382, 24, 336, CARD_H, "Data Real-time", "");
+      textAlign(LEFT, TOP);
+      fill(85, 104, 121);
+      textStyle(NORMAL);
+      textSize(12);
+      text("Percepatan (a)", 402, cy);
+      text("Kecepatan (v)", 402, cy + 18);
+      text("Posisi Aktual (s)", 402, cy + 36);
+      text("Odometer (Jarak)", 402, cy + 54);
+
+      fill(24, 46, 64);
+      textStyle(BOLD);
+      text(`: ${myCar.a.toFixed(1)} px/s²`, 538, cy);
+      text(`: ${myCar.v.toFixed(1)} px/s`, 538, cy + 18);
+      text(`: ${myCar.s.toFixed(1)} px`, 538, cy + 36);
+      text(`: ${myCar.totalDistance.toFixed(1)} px`, 538, cy + 54);
+
+      drawCard(738, 24, 336, CARD_H, "Konsep Kalkulus", "");
+      textAlign(LEFT, TOP);
+      fill(24, 46, 64);
+      textStyle(BOLD);
+      textSize(12);
+      text("v = ds / dt", 758, cy);
+      text("a = dv / dt", 758, cy + 18);
+
+      textStyle(NORMAL);
+      fill(85, 104, 121);
+      text("Kecepatan (turunan posisi)", 835, cy);
+      text("Percepatan (turunan kecepatan)", 835, cy + 18);
+
+      fill(24, 46, 64);
+      textStyle(BOLD);
+      text("Integrasi Numerik:", 758, cy + 38);
+
+      textStyle(NORMAL);
+      fill(85, 104, 121);
+      text("v = v + (a · dt)", 758, cy + 56);
+      text("s = s + (v · dt)", 865, cy + 56);
+
+      fill(255, 255, 255, 214);
+      rect(26, 156, 1048, 76, 18);
+
+      fill(24, 46, 64);
+      textAlign(LEFT, TOP);
+      textStyle(BOLD);
+      textSize(21);
+      text("Area Simulasi", 46, 170);
+      textStyle(NORMAL);
+      textSize(14);
+      fill(82, 100, 116);
+      text("Kamera 1:1 mengikuti gerak mobil. Grafik s(t) sekarang membaca perpindahan (displacement) aktual sesuai konsep kalkulus murni, sehingga bisa turun saat mundur.", 46, 198, 940, 30);
+    }
+
+    function drawGraph(data, x, y, w, h, minVal, maxVal, col, label, useWindowScale = false) {
+      fill(255, 255, 255, 225);
+      stroke(255, 255, 255, 0.4);
+      strokeWeight(1);
+      rect(x, y, w, h, 18);
+
+      let currentMin = minVal;
+      let currentMax = maxVal;
+
+      if (useWindowScale && data.length > 1) {
+        let minData = Math.min(...data);
+        let maxData = Math.max(...data);
+        let range = maxData - minData;
+        if (range < 20) range = 20;
+        currentMin = minData - range * 0.05;
+        currentMax = maxData + range * 0.05;
+      }
+
+      fill(24, 46, 64);
+      noStroke();
+      textAlign(LEFT, TOP);
+      textStyle(BOLD);
+      textSize(14);
+      text(label, x + 18, y + 16);
+
+      textAlign(RIGHT, CENTER);
+      textStyle(NORMAL);
+      textSize(10);
+      fill(110, 128, 142);
+      text(currentMax.toFixed(0), x + 52, y + 36);
+      text(currentMin.toFixed(0), x + 52, y + h - 24);
+
+      textAlign(LEFT, TOP);
+
+      stroke(220, 228, 234);
+      strokeWeight(1);
+      line(x + 60, y + 36, x + 60, y + h - 24);
+      line(x + 60, y + h - 24, x + w - 18, y + h - 24);
+
+      if (currentMin < 0 && currentMax > 0) {
+        const zeroY = map(0, currentMin, currentMax, y + h - 24, y + 36);
+        stroke(235, 240, 244);
+        line(x + 60, zeroY, x + w - 18, zeroY);
+      }
+
+      noFill();
+      stroke(col);
+      strokeWeight(2.5);
+      beginShape();
+      for (let i = 0; i < data.length; i++) {
+        const xPos = map(i, 0, MAX_DATA - 1, x + 60, x + w - 18);
+        const yPos = constrain(map(data[i], currentMin, currentMax, y + h - 24, y + 36), y + 36, y + h - 24);
+        vertex(xPos, yPos);
+      }
+      endShape();
+
+      noStroke();
+      fill(110, 128, 142);
+      textSize(10);
+      textStyle(NORMAL);
+      text("waktu →", x + w - 60, y + h - 16);
+    }
+
+    function draw() {
+      let dt = deltaTime / 1000;
+      let force = 0;
+
+      // LOGIKA KONTROL: Gabungan Keyboard dan Gyroscope
+      if (keyIsDown(RIGHT_ARROW)) {
+        force = 600;
+      } else if (keyIsDown(LEFT_ARROW)) {
+        force = -800;
+      } else {
+        // Jika tidak ada input keyboard, cek gyroscope HP
+        // rotationY mengembalikan nilai kemiringan hp (kiri-kanan) dalam derajat
+        let tilt = rotationY;
+        if (tilt > 5) {
+          // Miring kanan (Gas): mapping tilt 5 s/d 45 derajat ke gaya 0 s/d 600
+          force = map(tilt, 5, 45, 0, 600, true);
+        } else if (tilt < -5) {
+          // Miring kiri (Rem/Mundur): mapping tilt -5 s/d -45 derajat ke gaya 0 s/d -800
+          force = map(tilt, -5, -45, 0, -800, true);
+        }
+      }
+
+      myCar.applyForce(force);
+      myCar.update(dt);
+
+      cameraX = myCar.s - myCar.screenX;
+
+      drawBackground(cameraX);
+      drawTrees(cameraX);
+      drawGroundAndRoad(cameraX);
+
+      noStroke();
+      fill(255, 255, 255, 26);
+      ellipse(myCar.screenX + 48, myCar.y + 26, 62, 16);
+
+      myCar.draw();
+      drawHUD();
+
+      historyA.push(myCar.a);
+      historyV.push(myCar.v);
+
+      // PERBAIKAN FATAL: Push 'myCar.s' (posisi aktual), bukan 'totalDistance'
+      historyS.push(myCar.s);
+
+      if (historyA.length > MAX_DATA) {
+        historyA.shift();
+        historyV.shift();
+        historyS.shift();
+      }
+
+      drawGraph(historyA, 26, GRAPH_Y, GRAPH_W, GRAPH_H, -1000, 1000, color(231, 76, 60), "Grafik a(t) [Percepatan]");
+      drawGraph(historyV, 382, GRAPH_Y, GRAPH_W, GRAPH_H, -myCar.maxV, myCar.maxV, color(46, 204, 113), "Grafik v(t) [Kecepatan]");
+
+      // Ubah judul grafik untuk menegaskan bahwa ini adalah Perpindahan/Posisi
+      drawGraph(historyS, 738, GRAPH_Y, GRAPH_W, GRAPH_H, -1000, 1000, color(52, 152, 219), "Grafik s(t) [Posisi Aktual]", true);
+    }
+  </script>
+</body>
+
+</html>
