@@ -485,11 +485,22 @@
       } else if (keyIsDown(LEFT_ARROW)) {
         force = -800;
       } else {
-        // GYROSCOPE: Ambil magnitudo terbesar antara sumbu X dan Y
-        // Ini memastikan input jalan baik HP dipegang Portrait maupun Landscape
-        let tiltY = rotationY || 0;
-        let tiltX = rotationX || 0;
-        let tilt = (Math.abs(tiltY) > Math.abs(tiltX)) ? tiltY : tiltX;
+        // GYROSCOPE FIX: Cek orientasi HP untuk menggunakan sumbu yang benar
+        let tilt = 0;
+        
+        // window.innerWidth < window.innerHeight artinya HP dalam posisi berdiri (Portrait)
+        if (window.innerWidth < window.innerHeight) {
+          tilt = rotationY || 0; // Kemiringan setir ada di sumbu Y (kiri-kanan)
+        } else {
+          // HP dalam posisi tidur (Landscape)
+          tilt = rotationX || 0; // Sumbu fisik HP ikut terputar 90 derajat, kemiringan setir sekarang dibaca di sumbu X
+          
+          // Beberapa OS membalik sumbu X jika diputar ke arah sebaliknya (Landscape Sekunder)
+          // Ini trik opsional jika arah setirnya terbalik
+          if (window.orientation === -90 || window.orientation === 270) {
+            tilt = -tilt;
+          }
+        }
         
         if (tilt > 5) force = map(tilt, 5, 45, 0, 600, true); 
         else if (tilt < -5) force = map(tilt, -5, -45, 0, -800, true);
